@@ -5,6 +5,8 @@ name: Build the two APKs
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 jobs:
@@ -54,6 +56,14 @@ jobs:
           yes | "$MANAGER" --sdk_root="$SDK" "platforms;android-34" "build-tools;34.0.0" > /dev/null
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+      - name: Check Lean TV launcher (TV)
+        if: steps.src.outputs.launcher == '1'
+        run: cd launcher && sh ./gradlew --no-daemon testReleaseUnitTest lintRelease
+
+      - name: Check Lean TV Remote (phone)
+        if: steps.src.outputs.phone == '1'
+        run: cd phone && sh ./gradlew --no-daemon testReleaseUnitTest lintRelease
 
       - name: Lean TV launcher (TV)
         if: steps.src.outputs.launcher == '1'
