@@ -50,6 +50,8 @@ final class PinLock {
     static final String KEY_SETTINGS = "pin_lock_settings";
     /** The app a locked tile was opening, kept so the launch survives Home being rebuilt behind the pattern screen. */
     static final String KEY_PENDING = "pin_pending_pkg";
+    /** The settings page a PIN-gated entry was opening, kept for the same rebuild. */
+    static final String KEY_PENDING_SETTINGS = "pin_pending_settings";
 
     private PinLock() { }
 
@@ -257,7 +259,8 @@ final class PinLock {
     /** Forgets the pattern and everything it locked. The grace and PIN-free choices stay, for the next pattern. */
     static void clear(Context ctx) {
         prefs(ctx).edit().remove(KEY_KIND).remove(KEY_HASH).remove(KEY_SALT).remove(KEY_STEPS)
-                .remove(KEY_APPS).remove(KEY_SETTINGS).remove(KEY_PENDING).remove(KEY_LAST_UNLOCK).apply();
+                .remove(KEY_APPS).remove(KEY_SETTINGS).remove(KEY_PENDING).remove(KEY_PENDING_SETTINGS)
+                .remove(KEY_LAST_UNLOCK).apply();
     }
 
     // ---- what is locked --------------------------------------------------------------------------

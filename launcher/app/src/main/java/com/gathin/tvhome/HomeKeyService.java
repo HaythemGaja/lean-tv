@@ -266,8 +266,17 @@ public class HomeKeyService extends AccessibilityService {
         // The stock launcher handled the remote's Settings button; with it disabled the button does nothing.
         if (isSettingsKey(event)) {
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                Intent open = settingsPanel ? new Intent(this, QuickSettingsActivity.class)
-                        : SystemSettings.intent(this, Settings.ACTION_SETTINGS);
+                Intent open;
+                if (settingsPanel) {
+                    open = new Intent(this, QuickSettingsActivity.class);
+                } else if (PinLock.settingsLocked(this) && PinLock.needsPin(this)) {
+                    // A service has no PIN screen: through Home, so the settings lock can ask first.
+                    open = new Intent(this, MainActivity.class)
+                            .setAction(MainActivity.ACTION_SYSTEM_SETTINGS)
+                            .putExtra(MainActivity.EXTRA_SETTINGS_ACTION, Settings.ACTION_SETTINGS);
+                } else {
+                    open = SystemSettings.intent(this, Settings.ACTION_SETTINGS);
+                }
                 try {
                     startActivity(open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
                 } catch (ActivityNotFoundException | SecurityException unavailable) {

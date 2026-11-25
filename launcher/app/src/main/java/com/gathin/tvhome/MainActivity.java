@@ -107,6 +107,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     private static final int REQUEST_FOLDER = 44;
     /** Sent by QuickSettingsActivity: open Launcher settings from here so Home rebuilds when they close. */
     static final String ACTION_LAUNCHER_SETTINGS = "com.gathin.tvhome.action.LAUNCHER_SETTINGS";
+    /** Sent by QuickSettingsActivity and HomeKeyService: open a system settings page through the settings lock. */
+    static final String ACTION_SYSTEM_SETTINGS = "com.gathin.tvhome.action.SYSTEM_SETTINGS";
+    /** The Settings action to open for ACTION_SYSTEM_SETTINGS, e.g. Settings.ACTION_WIFI_SETTINGS. */
+    static final String EXTRA_SETTINGS_ACTION = "settings_action";
     /** Sent by the "library" action word of app_keys: open the App library over Home (needs app_library). */
     static final String ACTION_APP_LIBRARY = "com.gathin.tvhome.action.APP_LIBRARY";
     /** The system input switcher, forwarded here by InputsRequestActivity while handle_view_inputs is on. */
@@ -829,7 +833,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         btnWifi.setOnClickListener(v -> openNetworkPill());
         btnVpn.setOnClickListener(v -> openVpnPill());
         btnWifi.setOnLongClickListener(v -> {
-            open(systemIntent(Settings.ACTION_WIFI_SETTINGS));
+            ifSettingsUnlocked(() -> open(systemIntent(Settings.ACTION_WIFI_SETTINGS)));
             return true;
         });
         launcherSettingsButton = cfg.launcherSettingsButton;
@@ -972,7 +976,8 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                     .build(), vpnCallback);
         }
         // Not after recreate(): the launch intent survives it and would open the settings again.
-        if (savedInstanceState == null && !openLauncherSettingsIfAsked(getIntent()) && !openLibraryIfAsked(getIntent())) {
+        if (savedInstanceState == null && !openLauncherSettingsIfAsked(getIntent())
+                && !openSystemSettingsIfAsked(getIntent()) && !openLibraryIfAsked(getIntent())) {
             openInputsIfAsked(getIntent());
         }
     }
@@ -1049,6 +1054,32 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         return true;
     }
 
+    /** A system settings page asked for through Home, so the settings lock can put the PIN in front of it. */
+    private boolean openSystemSettingsIfAsked(Intent intent) {
+        if (intent == null || !ACTION_SYSTEM_SETTINGS.equals(intent.getAction())) return false;
+        setIntent(new Intent(Intent.ACTION_MAIN));
+        String action = intent.getStringExtra(EXTRA_SETTINGS_ACTION);
+        if (action == null || action.isEmpty() || !isSystemSettingsAction(action)) return true;
+        // The page is written down, like a locked app's package: if Home is rebuilt while the pattern
+        // screen is up, the right pattern can still open it. The launch clears the note itself.
+        getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
+                .putString(PinLock.KEY_PENDING_SETTINGS, action).apply();
+        ifSettingsUnlocked(() -> {
+            getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
+                    .remove(PinLock.KEY_PENDING_SETTINGS).apply();
+            open(systemIntent(action));
+        });
+        return true;
+    }
+
+    /** The settings pages the in-repo senders ask Home to open; anything else is not a settings entry. */
+    private static boolean isSystemSettingsAction(String action) {
+        return Settings.ACTION_SETTINGS.equals(action)
+                || Settings.ACTION_DISPLAY_SETTINGS.equals(action)
+                || Settings.ACTION_WIFI_SETTINGS.equals(action)
+                || Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS.equals(action);
+    }
+
     /**
      * Home pressed while Home is already in front: singleTask delivers it here, then onResume runs.
      * Back to the top with the first dock tile focused, like the stock launcher. Back from an app
@@ -1058,6 +1089,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         if (openLauncherSettingsIfAsked(intent)) return;
+        if (openSystemSettingsIfAsked(intent)) return;
         if (openLibraryIfAsked(intent)) return;
         if (openInputsIfAsked(intent)) return;
         if (intent == null || !intent.hasCategory(Intent.CATEGORY_HOME)) return;
@@ -1174,11 +1206,19 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
                         .remove(PinLock.KEY_PENDING).apply();
             }
+            String settingsAction = getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE)
+                    .getString(PinLock.KEY_PENDING_SETTINGS, "");
+            if (settingsAction != null && !settingsAction.isEmpty()) {
+                getSharedPreferences(Config.SETTINGS_NAME, MODE_PRIVATE).edit()
+                        .remove(PinLock.KEY_PENDING_SETTINGS).apply();
+            }
             if (resultCode != RESULT_OK) return;
             // The pattern was just entered right: the grace window runs from this entry.
             PinLock.recordUnlock(this);
             if (action != null) action.run();
             else if (pkg != null && !pkg.isEmpty()) launchPackage(pkg);
+            else if (settingsAction != null && !settingsAction.isEmpty()
+                    && isSystemSettingsAction(settingsAction)) open(systemIntent(settingsAction));
             return;
         }
         if (requestCode == PinDialogs.REQUEST_SET_PATTERN) {
@@ -1433,8 +1473,10 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         for (int code : settingsKeycodes) {
             if (event.getKeyCode() != code) continue;
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) {
-                open(settingsKeyPanel ? new Intent(this, QuickSettingsActivity.class)
-                        : systemIntent(Settings.ACTION_SETTINGS));
+                // The panel's own rows put the PIN in front of themselves, so only the direct
+                // system-settings branch asks here; asking twice would nag without a grace window.
+                if (settingsKeyPanel) open(new Intent(this, QuickSettingsActivity.class));
+                else ifSettingsUnlocked(() -> open(systemIntent(Settings.ACTION_SETTINGS)));
             }
             return true;
         }
@@ -1852,8 +1894,11 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
         startActivityForResult(new Intent(this, LauncherSettingsActivity.class), LAUNCHER_SETTINGS_REQUEST);
     }
 
-    /** A settings entry point, or the PIN first when pin_lock locks the settings. */
-    private void ifSettingsUnlocked(Runnable action) {
+    /**
+     * A settings entry point, or the PIN first when pin_lock locks the settings. Package-private so a
+     * mapped key ("settings", "wifi") can ask through Home too: the key services have no PIN screen.
+     */
+    void ifSettingsUnlocked(Runnable action) {
         if (pinEnabled && PinLock.settingsLocked(this) && PinLock.needsPin(this)) askPin(action);
         else action.run();
     }
@@ -3264,11 +3309,18 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
 
     /**
      * The network pill opens the VPN app when one is configured and installed, otherwise Wi-Fi settings. With
-     * vpn_pill the VPN app has its own pill, so this one always opens Wi-Fi settings.
+     * vpn_pill the VPN app has its own pill, so this one always opens Wi-Fi settings. The Wi-Fi path is a
+     * settings entry, so the settings lock puts the PIN in front of it; the VPN app is an app, so a locked
+     * one asks for the PIN through the app lock — the pill is not a tile, so it checks the lock itself.
      */
     private void openNetworkPill() {
         Intent i = vpnPill ? null : vpnAppIntent();
-        open(i != null ? i : systemIntent(Settings.ACTION_WIFI_SETTINGS));
+        if (i != null) {
+            if (PinLock.locked(this, vpnApp) && onLockedLaunch(vpnApp, () -> open(i))) return;
+            open(i);
+            return;
+        }
+        ifSettingsUnlocked(() -> open(systemIntent(Settings.ACTION_WIFI_SETTINGS)));
     }
 
     /** vpn_app's launch intent, or null when none is set or it is not installed. */
@@ -3284,8 +3336,14 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
      */
     private void openVpnPill() {
         Intent i = vpnAppIntent();
-        if (i != null || !appLibraryEnabled) {
-            open(i != null ? i : systemIntent(Settings.ACTION_VPN_SETTINGS));
+        if (i != null) {
+            if (PinLock.locked(this, vpnApp) && onLockedLaunch(vpnApp, () -> open(i))) return;
+            open(i);
+            return;
+        }
+        if (!appLibraryEnabled) {
+            // No VPN app and nowhere to pick one: Android's VPN settings, a settings entry.
+            ifSettingsUnlocked(() -> open(systemIntent(Settings.ACTION_VPN_SETTINGS)));
             return;
         }
         onLibraryRequested();

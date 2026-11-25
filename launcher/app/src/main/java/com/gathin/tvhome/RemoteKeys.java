@@ -374,10 +374,10 @@ final class RemoteKeys {
                 start(ctx, dream);
                 break;
             case "settings":
-                start(ctx, SystemSettings.intent(ctx, Settings.ACTION_SETTINGS));
+                openSettings(ctx, Settings.ACTION_SETTINGS);
                 break;
             case "wifi":
-                start(ctx, SystemSettings.intent(ctx, Settings.ACTION_WIFI_SETTINGS));
+                openSettings(ctx, Settings.ACTION_WIFI_SETTINGS);
                 break;
             case "library":
                 // Home with the App library open on top; Home does nothing when app_library is off.
@@ -393,6 +393,20 @@ final class RemoteKeys {
         try {
             ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         } catch (ActivityNotFoundException | SecurityException ignored) {
+        }
+    }
+
+    /**
+     * A system settings page from a mapped key. Through Home when the key was pressed there, so the
+     * settings lock can put the PIN in front of it; a key service has no PIN screen, so a key pressed
+     * while another app is in front opens as before. The mappings ship empty, so nothing is gated
+     * until the person who knows the pattern maps a key to one of these.
+     */
+    private static void openSettings(Context ctx, String action) {
+        if (ctx instanceof MainActivity) {
+            ((MainActivity) ctx).ifSettingsUnlocked(() -> start(ctx, SystemSettings.intent(ctx, action)));
+        } else {
+            start(ctx, SystemSettings.intent(ctx, action));
         }
     }
 

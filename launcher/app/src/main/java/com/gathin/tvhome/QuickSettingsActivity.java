@@ -40,11 +40,11 @@ public final class QuickSettingsActivity extends Activity {
         }
         findViewById(R.id.scrim).setOnClickListener(v -> finish());
         LinearLayout rows = findViewById(R.id.rows);
-        addRow(rows, R.drawable.ic_settings, R.string.tv_settings, 0, SystemSettings.intent(this, Settings.ACTION_SETTINGS));
-        addRow(rows, R.drawable.ic_picture, R.string.quick_picture, 0, SystemSettings.intent(this, Settings.ACTION_DISPLAY_SETTINGS));
-        addRow(rows, R.drawable.ic_wifi, R.string.quick_network, 0, SystemSettings.intent(this, Settings.ACTION_WIFI_SETTINGS));
-        addRow(rows, R.drawable.ic_apps, R.string.quick_apps, R.string.quick_apps_hint,
-                SystemSettings.intent(this, Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS));
+        addSystemRow(rows, R.drawable.ic_settings, R.string.tv_settings, 0, Settings.ACTION_SETTINGS);
+        addSystemRow(rows, R.drawable.ic_picture, R.string.quick_picture, 0, Settings.ACTION_DISPLAY_SETTINGS);
+        addSystemRow(rows, R.drawable.ic_wifi, R.string.quick_network, 0, Settings.ACTION_WIFI_SETTINGS);
+        addSystemRow(rows, R.drawable.ic_apps, R.string.quick_apps, R.string.quick_apps_hint,
+                Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS);
         // Through Home, so it rebuilds with the new choices when Launcher settings closes.
         addRow(rows, R.drawable.ic_home_settings, R.string.launcher_settings, 0,
                 new Intent(this, MainActivity.class).setAction(MainActivity.ACTION_LAUNCHER_SETTINGS));
@@ -67,7 +67,16 @@ public final class QuickSettingsActivity extends Activity {
         overridePendingTransition(0, 0);
     }
 
+    /** A system settings row: its Settings action rides along so a locked panel can ask through Home. */
+    private void addSystemRow(LinearLayout rows, int icon, int title, int status, String settingsAction) {
+        addRow(rows, icon, title, status, SystemSettings.intent(this, settingsAction), settingsAction);
+    }
+
     private void addRow(LinearLayout rows, int icon, int title, int status, Intent target) {
+        addRow(rows, icon, title, status, target, null);
+    }
+
+    private void addRow(LinearLayout rows, int icon, int title, int status, Intent target, String settingsAction) {
         View row = getLayoutInflater().inflate(R.layout.item_input, rows, false);
         ((ImageView) row.findViewById(R.id.icon)).setImageResource(icon);
         ((TextView) row.findViewById(R.id.title)).setText(title);
@@ -76,10 +85,19 @@ public final class QuickSettingsActivity extends Activity {
         if (status != 0) hint.setText(status);
         else hint.setVisibility(View.GONE);
         row.setOnClickListener(v -> {
-            try {
-                startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            } catch (ActivityNotFoundException | SecurityException e) {
-                Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
+            if (settingsAction != null && PinLock.settingsLocked(this) && PinLock.needsPin(this)) {
+                // Through Home, so the settings lock can put the PIN in front of it; the launcher
+                // row above goes through Home already and asks there.
+                startActivity(new Intent(this, MainActivity.class)
+                        .setAction(MainActivity.ACTION_SYSTEM_SETTINGS)
+                        .putExtra(MainActivity.EXTRA_SETTINGS_ACTION, settingsAction)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            } else {
+                try {
+                    startActivity(target.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                } catch (ActivityNotFoundException | SecurityException e) {
+                    Toast.makeText(this, R.string.not_available, Toast.LENGTH_SHORT).show();
+                }
             }
             finish();
         });
