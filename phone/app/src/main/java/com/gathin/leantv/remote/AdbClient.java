@@ -30,6 +30,7 @@ final class AdbClient implements Closeable {
     private final AdbKeys keys;
     private int nextLocal = 1;
     private int sessionLocal;
+    private int sessionRemote;
     private boolean sessionOpen;
 
     private AdbClient(Socket socket, AdbKeys keys) throws IOException {
@@ -103,8 +104,12 @@ final class AdbClient implements Closeable {
 
     /** Several presses in one command: a long press on Back sends three. */
     void keys(int... keyCodes) throws IOException {
+        if (keyCodes.length == 0) return;
         StringBuilder line = new StringBuilder();
-        for (int code : keyCodes) line.append("input keyevent ").append(code).append("; ");
+        for (int code : keyCodes) {
+            if (line.length() > 0) line.append("; ");
+            line.append("input keyevent ").append(code);
+        }
         quiet(line.toString());
     }
 
@@ -225,6 +230,7 @@ final class AdbClient implements Closeable {
             AdbMessage message = AdbMessage.read(in);
             if (message == null) throw new IOException("The TV closed the connection");
             if (message.command == AdbMessage.OKAY && message.arg1 == sessionLocal) {
+                sessionRemote = message.arg0;
                 sessionOpen = true;
                 return;
             }
@@ -234,8 +240,9 @@ final class AdbClient implements Closeable {
     }
 
     private void line(String text) throws IOException {
-        out.write((text + "\n").getBytes(StandardCharsets.UTF_8));
-        out.flush();
+        // Stream data travels as a WRTE message like everything else; raw bytes would be read
+        // by the TV as the next message header and end the connection.
+        send(new AdbMessage(AdbMessage.WRTE, sessionLocal, sessionRemote, text + "\n"));
     }
 
     /** Reads until the marker: the answer may be a prompt, an echo or nothing, and none of it matters here. */

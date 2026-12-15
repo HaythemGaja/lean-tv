@@ -9,6 +9,7 @@
     <string name="connected">Connected to %1$s</string>
     <string name="failed">Failed: %1$s</string>
     <string name="needs_address">Enter the TV\'s address first.</string>
+    <string name="bad_port">That port is out of range. Use 1 to 65535, or leave the port off.</string>
     <string name="send">Send</string>
     <string name="text_hint">Text to type on the TV</string>
     <string name="up">▲</string>

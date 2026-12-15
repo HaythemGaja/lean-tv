@@ -138,6 +138,10 @@ public final class MainActivity extends Activity {
                 // Not "address:port": the whole field is the address.
             }
         }
+        if (port <= 0 || port > 65535) {
+            show(getString(R.string.bad_port));
+            return;
+        }
         connectTo(host, port, "");
     }
 

@@ -11,6 +11,9 @@ public class LauncherLocaleTest {
         assertEquals("vi", LauncherLocale.parse("vi").getLanguage());
         assertEquals("BR", LauncherLocale.parse("pt-BR").getCountry());
         assertEquals("fil", LauncherLocale.parse(" fil ").getLanguage());
+        // BCP 47 tags are case-insensitive and Locale.forLanguageTag accepts either case.
+        assertEquals("vi", LauncherLocale.parse("VI").getLanguage());
+        assertEquals("BR", LauncherLocale.parse("PT-BR").getCountry());
     }
 
     @Test

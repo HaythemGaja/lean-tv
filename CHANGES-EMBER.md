@@ -175,3 +175,184 @@ Final (after fixes, `testReleaseUnitTest lintRelease assembleRelease` per app):
 - Fix 3's crash is proven by the code path (null unboxing in the sort comparator) and
   its predicate is unit-tested; the `fill()` wiring was not executed.
 - Visual/UI behaviour was not exercised at all in this pass.
+
+---
+
+# CHANGES-EMBER — second pass, fresh eyes
+
+Same rules as the first pass: no commits, no pushes, no emulator, no credentials or
+keystores added; nothing from the first pass was redone. Build output from the
+verification builds was removed again afterwards (it is gitignored).
+
+## Fixes applied (4)
+
+### 1. Phone: every press on the persistent shell went out unframed, corrupting the Adb stream
+
+`AdbClient.line()` wrote the command text raw to the socket
+(`out.write((text + "\n").getBytes(UTF_8))`). Everything else in the client travels as a
+24-byte-header Adb message, and the TV's debug bridge reads the stream the same way: raw
+bytes are parsed as the next message header, fail the magic check, and end the connection.
+So the whole "quiet" path — `key()`, `text()`, `launch()` and `keys()`, i.e. every D-pad
+press, typed text and app launch from the remote — could not work against a real adbd,
+while the one-shot commands in `run()`/`exec()` (health, apps, screenshots, settings)
+were framed correctly and could.
+
+Fix: `line()` now sends a proper `WRTE` message for the session stream. The session's
+remote id (`sessionRemote`, the `arg0` of the `OKAY` that opened the shell, previously
+discarded) is stored in `openSession()` and sent as the `WRTE`'s `arg1`, matching how
+`drain()` already answers `WRTE`s.
+
+Files: `phone/.../remote/AdbClient.java`; new tests in `AdbClientTest.java` (below).
+Pin: a loopback fake TV that speaks the real framing (CNXN, OPEN→OKAY, then records each
+`WRTE` line and echoes the done marker). Before the fix the raw bytes failed the fake
+TV's header-magic check exactly as a real adbd would treat them: the recording stayed
+empty and `keys()` returned through `drain()`'s closed-connection path. After the fix
+the recorded line is asserted byte for byte.
+
+### 2. Phone: a long press on Back built a shell syntax error (`cmd; ; echo`)
+
+`AdbClient.keys()` appended `"; "` after every press, including the last, and `quiet()`
+adds its own `"; echo <MARKER>"`, producing `input keyevent 4; input keyevent 4; ; echo
+__leantv_done__` for the long-press-Back (three presses) case. An empty command between
+separators is a syntax error (`Syntax error: ";" unexpected`, verified under a local
+POSIX `sh`): the marker is never printed, so `drain()` waits out its 10 s deadline and
+the session is left desynchronised. The same applied to `keys()` with no codes at all,
+which produced a line starting with `";"`. No caller passes zero codes today (the only
+caller passes three), but the separator bug hit that caller on every long press.
+
+Fix: separators go between presses only, and `keys()` with no codes sends nothing.
+
+Files: `phone/.../remote/AdbClient.java`, `AdbClientTest.java`.
+Pin: `severalKeyPressesAreOneShellLineTheShellAccepts` (exact line for three Back
+presses) and `noKeyPressesSendNothing` (an empty `keys()` followed by `key(4)` sends
+exactly one line). Both failed before the fix (empty recording through the framing bug
+above; `SocketTimeoutException` out of `drain()` for the empty case once framed),
+pass after.
+
+### 3. Launcher: a locale tag with an upper-case language was silently ignored
+
+`LauncherLocale.parse()` required the language subtag to match `[a-z]{2,3}`, so a theme
+or config setting `"VI"` or `"PT-BR"` parsed to null and the launcher stayed in the TV's
+language. BCP 47 tags are case-insensitive and `Locale.forLanguageTag` accepts either
+case (the subtags after the language already allowed upper case).
+
+Fix: the first subtag pattern is now `[A-Za-z]{2,3}`. Malformed tags are still refused
+exactly as before (the existing test's null cases are unchanged).
+
+Files: `launcher/.../tvhome/LauncherLocale.java`, `LauncherLocaleTest.java`.
+Pin: `plainTagsBecomeLocales` gained `VI` and `PT-BR` assertions. Before the fix:
+`NullPointerException` (parse returned null). After: pass.
+
+### 4. Phone: a typed out-of-range port was saved and poisoned every later reconnect
+
+`MainActivity.connectOrClose()` accepted any integer after the last colon. Typing
+`192.168.1.50:99999` (or `:0`) saved that port to preferences and tried to connect:
+`InetSocketAddress` rejects it with a cryptic `IllegalArgumentException`, and because
+the bad port was already saved, `live()` retried the same impossible port on every
+later press until the address was retyped. `Remotes.save()` already validated the port;
+the typed-address path did not.
+
+Fix: after parsing, a port outside 1–65535 shows a new `bad_port` string and returns
+before anything is saved or dialled. One string resource was added
+(`phone/.../res/values/strings.xml`); no layout or other content changed.
+
+Files: `phone/.../remote/MainActivity.java`, `phone/.../res/values/strings.xml`.
+Pin: none possible in the plain-JVM harness (Activity code); verified by compile +
+lint only. See Unverified.
+
+## Docs
+
+- `AGENTS.md`, `BUILD.md`: phone unit-test count 16 → 18 (the two new `AdbClientTest`
+  cases). Launcher count unchanged at 329 — the locale assertions were added inside an
+  existing test. APK-size figures again left as published (see first-pass item 6).
+
+## Found, not fixed (with mechanism) — new in this pass
+
+1. **`AdbClient.run()`/`drain()` let `SocketTimeoutException` escape instead of ending
+   at their deadlines.** Both set a 10 s socket timeout equal to their loop deadline,
+   so an idle read throws just before the loop can re-check the clock (`exec()` catches
+   the same timeout and returns the partial frame; the other two do not). Callers catch
+   it and show a failure line, so nothing crashes, but `drain()` also leaves
+   `sessionOpen` set after a wedged shell: the next command queues behind the hung one
+   and its marker can be mistaken for the new command's. Recovering cleanly means
+   deciding when to reopen the session, which is a behaviour change beyond a smallest
+   fix; left alone.
+2. **`Health.storage()` returns "?" when `df` wraps a long filesystem name onto its own
+   line** (the numbers then sit on a line with fewer than 4 fields). Cosmetic; the
+   health line already degrades to "?" per part by design.
+3. **A typed IPv6 literal without a port is misparsed by `connectOrClose()`**
+   (`fe80::1` becomes host `fe80:` port `1`, via the last-colon split), and typed
+   IPv6-with-port is ambiguous without brackets. Saved/discovered addresses are
+   unaffected (`Remotes.decode()` splits on the last colon of a stored `host:port`,
+   which is unambiguous). Fixing the typed field needs a bracket convention decision;
+   not attempted.
+4. **`AdbClient.escape()` cannot send a literal `%s`** — `input text` itself replaces
+   `%s` with a space, and single-quoting (the only safe wrapper here) passes the
+   two characters through unchanged, so typing `%s` types a space. Platform
+   limitation of `input text`, same family as the dropped Unicode noted in the
+   README; no correct encoding exists on that path.
+5. **`DockSlots.focusable(position, 0, empty>0)` returns -1.** Unreachable:
+   `AppAdapter` only ever passes the `emptySlots` that `DockSlots.empty()` computed,
+   which is 0 whenever `docked` is 0. Left as the caller's contract.
+6. **`RaceWeekend.Session.title()` does `name.charAt(0)`** in its default branch, which
+   throws on an empty name. Unreachable through the app: `Config.raceCalendar()`
+   drops sessions whose name is empty before constructing any `Session`.
+7. **Lint's five `StringFormatCount` warnings on `lunar_year`** are the default
+   `"Year of the %2$s"` not referencing argument 1. Harmless: `Lunar.today()` passes
+   both arguments and `String.format` ignores the unused stem in that locale; the
+   other four locales use both. The five `MissingQuantity` (`many` in ca/es/fr/it)
+   warnings fall back to `other` at runtime. Both left as-is.
+
+## Restated as correct (read, deliberately unchanged)
+
+- Arrow-pattern lock: `PinLock.java`/`PinActivity.java` and their callers were again
+  not modified; `folders`/`pin_lock` in `res/values/config.xml` remain `true`. The
+  first pass's restatement stands verbatim.
+- `Config.load(...)` argument order, launcher manifest (still no `INTERNET`),
+  phone manifest permissions (INTERNET, ACCESS_WIFI_STATE,
+  CHANGE_WIFI_MULTICAST_STATE — all used), and both CI workflows were re-read;
+  nothing to change found.
+- `Folders`, `Order`, `LibraryApps`, `Cards`, `Sun`/`Sky`/`Lunar`/`Shamsi`,
+  `GameDay`/`RaceWeekend`/`Festival` parsing, `ClockScene`, `WallpaperPlayer`,
+  `RemoteKeys.Presses`, `MemInfo` (its caller passes a non-null list of non-null
+  lines, or returns before calling), and the `Config` JSON helpers were read against
+  their tests and callers; no further defect was proven. The first pass's
+  found-not-fixed list was not re-opened.
+
+## Test and build results (exact), second pass
+
+Environment: Temurin JDK 17.0.21.1 (`/home/hay1/jdks/jdk17`), Android SDK at
+`~/Android/Sdk` (platform android-34, build-tools 34.0.0), `--no-daemon`. No emulator.
+
+Baseline (before any edit, this pass): launcher **329 tests, 0 failures** (46 suites);
+phone **16 tests, 0 failures** (4 suites); lint 0 errors in both (launcher 109 warnings /
+143 information, phone 31 warnings) — identical to the first pass's final numbers.
+
+Pre-fix, with only the new tests added: phone **18 tests completed, 2 failed** (the two
+new `AdbClientTest` cases: empty recording / `SocketTimeoutException` from `drain()`);
+launcher **329 tests completed, 1 failed** (`LauncherLocaleTest.plainTagsBecomeLocales`,
+null from `parse("VI")`).
+
+Final (after fixes, `testReleaseUnitTest lintRelease assembleRelease` per app):
+
+- launcher: **329 tests, 0 failures, 0 errors, 0 skipped** (46 suites) — BUILD SUCCESSFUL
+- phone: **18 tests, 0 failures, 0 errors, 0 skipped** (4 suites) — BUILD SUCCESSFUL
+- lint: **0 errors** in both apps; counts unchanged from baseline (launcher 109 W / 143 I,
+  phone 31 W)
+- APKs on this machine: launcher `app-release.apk` **618,302 B**, phone
+  `app-release.apk` **31,684 B**; badging `com.gathin.tvhome` 4.0 (13) /
+  `com.gathin.leantv.remote` 1.0 (1), as documented
+
+## Unverified (plainly), second pass
+
+- No app was run on a device or emulator (instructed not to start one). Fixes 1–3 are
+  verified by JVM tests, Fix 4 by compile + lint only.
+- Fixes 1–2 are proven against a loopback fake TV speaking the real Adb framing; that
+  proves the client now emits well-formed messages and a shell-valid line, not behaviour
+  against a real adbd or a TV's mksh. Whether the pre-fix code ever worked against
+  firmware whose adbd tolerates unframed stream bytes could not be tested here; the
+  framing requirement is from the Adb transport format itself, which `AdbMessage`
+  implements and every other path in this client already follows.
+- Fix 3's effect (the launcher actually switching language for an upper-case tag) needs
+  a device; the parser change is unit-tested.
+- Visual/UI behaviour was not exercised in this pass either.
