@@ -356,3 +356,184 @@ Final (after fixes, `testReleaseUnitTest lintRelease assembleRelease` per app):
 - Fix 3's effect (the launcher actually switching language for an upper-case tag) needs
   a device; the parser change is unit-tested.
 - Visual/UI behaviour was not exercised in this pass either.
+
+---
+
+# CHANGES-EMBER — third pass, targeted (buildability, README accuracy, security)
+
+Same rules as before: no commits, no pushes, no emulator, no credentials or keystores
+added; nothing from passes 1–2 was redone. The arrow-pattern lock
+(`PinLock.java`/`PinActivity.java`, mtimes unchanged from before this pass) was not
+modified at all, and `folders`/`pin_lock` in `config.xml` remain `true`. All builds below
+ran in scratch copies under `/tmp`; the tree itself holds no build output (verified by
+search for `build/`, `.gradle/`, `local.properties`, `*.apk`, `*.jks`, `key.properties`).
+
+## Fixes applied (4)
+
+### 1. Security: a web page could launch any TV app by package name
+
+`AppLaunchActivity` (exported) served `market://launch?id=<package>` with `VIEW` +
+`DEFAULT` + `BROWSABLE`. `BROWSABLE` is the category browsers add to links they open, so
+any web page shown in a TV browser could carry a `market://launch?id=…` link that starts
+that package's home activity full-screen on the TV, with no confirmation (the activity
+reads the id straight from the URI and starts the launch intent). The documented caller,
+Home Assistant's TV remote, reaches the TV over the debug bridge instead, whose implicit
+`VIEW` intents match `VIEW` + `DEFAULT` alone.
+
+Fix: removed the `BROWSABLE` category (one manifest line, plus a comment recording why it
+stays absent). `VIEW` + `DEFAULT` + `market`/`launch` are unchanged, so shell/remote
+launches resolve exactly as before. Any installed app can still send that intent — the
+same capability every app already has with explicit launcher intents — but untrusted web
+content no longer can.
+
+Evidence: `aapt dump xmltree` on the pre-fix APK showed
+`android.intent.category.BROWSABLE` inside `AppLaunchActivity`'s filter; on the post-fix
+APK the string occurs nowhere in the merged manifest, and the filter keeps `VIEW` (line
+shown in the dump). No JVM pin is possible for a manifest filter in this plain-JVM harness
+(no Robolectric); verified by build + lint + the manifest dumps, as with pass 1 fix 4.
+
+Files: `launcher/app/src/main/AndroidManifest.xml`.
+
+### 2. Docs: published APK sizes and file names did not match any build this tree produces
+
+`README.md`, `BUILD.md` and `AGENTS.md` promised 617,850 B / 24,632 B, and the README's
+install block named `lean-tv-launcher.apk` / `lean-tv-remote.apk`. No build step in this
+tree creates those file names (local output and the CI artifact are both
+`app-release.apk` under `launcher/` resp. `phone/`), so the install commands failed
+verbatim, and the phone size was out by 7,052 B — well beyond the "few bytes" the docs
+allow for. A fresh build of the pre-fix tree here produced 618,302 B / 31,684 B.
+
+Fix: sizes restated from the post-fix fresh build (618,262 B — the manifest change above
+removes 40 B — and 31,684 B) in all three files; the README table and install block now
+use the real `app-release.apk` paths, which are the same relative paths after a local
+build and after extracting the Actions artifact.
+
+Files: `README.md`, `BUILD.md`, `AGENTS.md`.
+
+### 3. Docs: the phone README sent readers to a directory that is not in this tree
+
+`phone/README.md` said `` `addons/remote-access` exists to switch it back off `` (about
+TV debugging); there is no `addons/` in this tree (verified; the string occurred nowhere
+else). The sentence now says to turn Network debugging off in Developer options, as the
+root README already puts it.
+
+Files: `phone/README.md`.
+
+### 4. Build hygiene: built APKs and a signing-password file were committable
+
+Root `.gitignore` already kept out `build/`, `*.jks` and `*.keystore`, but not `*.apk`
+(an APK copied to the repo root, as the old README names encouraged, could be committed
+as a binary) and not `key.properties`, the conventional file that would hold a real
+signing password if release signing is ever wired up. Both patterns were added. No such
+file exists in the tree today, so nothing tracked changes state.
+
+Files: `.gitignore`.
+
+## Found, not fixed (with mechanism) — new in this pass
+
+1. **A custom `launcherApplicationId` build breaks the phone's Customize screen.**
+   `launcher/app/build.gradle` allows `-PlauncherApplicationId=…` (for firmware with a
+   package-name HOME allowlist), and `ThemeProvider`'s authority follows it via
+   `${applicationId}`. The phone hard-codes `com.gathin.tvhome` everywhere
+   (`LeanConfig.PACKAGE/HOME/URI/PATH`: provider URI, force-stop, fallback copy path).
+   With a renamed launcher the settings write fails visibly ("The TV would not take the
+   settings") rather than writing anywhere wrong. The property is mentioned in no
+   README/BUILD text, so reaching this needs discovering it in the build file; fixing it
+   means either documenting the limitation or parametrizing the phone, a product choice
+   not taken here.
+2. **`launcher/build-and-install.sh`/`.ps1` still cannot run in this tree** (pass 1
+   found-not-fixed 5, re-checked unchanged): both drive a sibling `../tools/` that is
+   absent here, and upstream comments in `config.xml` still point at `tools/theme.sh`
+   and friends. The documented clean-checkout paths (root `build.sh`, CI) do work —
+   verified below, including from a zip-only copy — so this was left as recorded.
+3. **Release APKs are debug-signed.** Re-signing with a real keystore would stop updates
+   installing over existing installs (users would have to uninstall first, losing
+   preferences), and no keystore may live in the tree. The READMEs already state this
+   tradeoff plainly; left as the documented choice.
+4. **The phone's ADB private key sits in plain `MODE_PRIVATE` preferences**, not a
+   KeyStore-backed store, and signing uses `SHA1withRSA` — the latter is what the ADB
+   protocol's challenge expects, not a free choice. Backup extraction is already closed
+   (`allowBackup="false"` in both manifests) and every preference read in both apps is
+   `MODE_PRIVATE` (searched); extracting the key needs root or physical access, at
+   which point the TV's Allow prompt is the remaining control anyway. A KeyStore
+   migration is beyond a smallest fix.
+5. **`InputsRequestActivity` (exported `VIEW_INPUTS`) is triggerable by any app once an
+   owner enables `handle_view_inputs`.** It reads no extras and only brings Home forward
+   with its Inputs menu open — an annoyance popup, no privileged action — and a
+   permission gate would break the system action it exists to answer. Accepted as-is.
+
+## Restated as correct (read, deliberately unchanged)
+
+- **Arrow-pattern lock — untouched**, as in both earlier passes; `folders` and
+  `pin_lock` remain `true`. Its stored-hash strength is the threat model its own docs
+  state (a household lock, useless against ADB), and this pass changed none of it.
+- **Clean-checkout buildability.** From a plain copy of the tree, `bash build.sh`
+  succeeded; from a zip-only copy (`build.sh` + `lean-tv-source.zip` with both
+  `gradlew` files at mode 0644) it also succeeded, because every documented entry point
+  invokes `sh ./gradlew`/`gradlew.bat`, so a lost exec bit cannot block the build. Both
+  wrapper jars are byte-identical, Gradle is pinned at 8.9 with a SHA-256, and the CI
+  workflow's skip-when-absent behaviour matches what `AGENTS.md` claims.
+- **Exported components.** Launcher: `MainActivity` (HOME, necessarily exported),
+  `HomeKeyService`/`ClockDream`/`GuardRevival` behind their system bind permissions,
+  `ThemeProvider` and `GuardConfig` behind `WRITE_SECURE_SETTINGS` (adb shell only),
+  everything else `exported="false"`. `ThemeFiles` allowlists provider paths by exact
+  segment match plus an image-name pattern with a dotfile guard, so no URI reaches
+  outside the theme directory. Phone: one exported LAUNCHER activity, no intent-data
+  handling at all. Built-APK permission dumps confirm the manifests: launcher has no
+  `INTERNET`; phone holds only `INTERNET` + the two Wi-Fi permissions it uses.
+- **Intent handling in the launcher.** The exported Home screen's settings intent goes
+  through the pin gate (`ifSettingsUnlocked`); the library/inputs actions read only the
+  action string and trust no extras; settings results are consumed only from its own
+  `startActivityForResult`.
+- **Phone shell handling.** Every shell call site was traced: `launch()` and all `Clean`
+  list codecs validate package names against `[A-Za-z0-9_.]+`; `LeanConfig` interpolates
+  only fixed constants and single-quotes its JSON write with the same close-escape-reopen
+  idiom fixed in pass 1; `AdbClient.escape()` keeps its whitelist. Neither app uses
+  `Runtime.exec`/`ProcessBuilder`; the launcher runs no shell at all.
+- **Credential storage.** No `MODE_WORLD_READABLE` anywhere, no hard-coded secret in
+  app code (searched), no keystore/APK/properties file in the tree, release builds not
+  debuggable by default.
+- **Doc claims spot-checked and accurate as they stand:** test counts (329/18, re-run
+  below), `minSdk` 26 / `targetSdk` 34 and versions 4.0 (13) / 1.0 (1) and labels (badging
+  on the built APKs), the phone README's scan/clean/customize claims against
+  `Discovery`/`Clean`/`LeanConfig`, and its "three tries" reconnect loop in
+  `MainActivity`.
+
+## Test and build results (exact), third pass
+
+Environment: Temurin JDK 17.0.21.1 (`/home/hay1/jdks/jdk17`), Android SDK at
+`~/Android/Sdk` (platform android-34, build-tools 34.0.0), `--no-daemon`. No emulator.
+
+Baseline (pre-fix tree, plain copy, `bash build.sh` then
+`testReleaseUnitTest lintRelease` per app):
+
+- launcher: **329 tests, 0 failures, 0 errors, 0 skipped** (46 suites); APK 618,302 B
+- phone: **18 tests, 0 failures, 0 errors, 0 skipped** (4 suites); APK 31,684 B
+- lint: **0 errors** both apps (launcher 109 warnings / 143 information; phone 31 warnings)
+- `aapt dump xmltree` showed `BROWSABLE` on `AppLaunchActivity` (fix 1's evidence)
+
+Zip-only simulation of the fixed tree (gradlew files at 0644 inside the zip):
+`bash build.sh` unpacked and finished **BUILD SUCCESSFUL** for both apps.
+
+Final (fixed tree, in the zip-built copy, `testReleaseUnitTest lintRelease assembleRelease`
+per app):
+
+- launcher: **329 tests, 0 failures, 0 errors, 0 skipped** (46 suites) — BUILD SUCCESSFUL
+- phone: **18 tests, 0 failures, 0 errors, 0 skipped** (4 suites) — BUILD SUCCESSFUL
+- lint: **0 errors** both apps; counts unchanged (launcher 109 W / 143 I, phone 31 W)
+- APKs: launcher **618,262 B**, phone **31,684 B**; badging unchanged
+  (`com.gathin.tvhome` 4.0 (13) / `com.gathin.leantv.remote` 1.0 (1), labels as documented)
+- `BROWSABLE` absent from the merged manifest; `VIEW` retained on `AppLaunchActivity`
+
+## Unverified (plainly), third pass
+
+- No app was run on a device or emulator (instructed not to start one). Fix 1 rests on
+  the intent-resolution reasoning above plus the manifest dumps; the Home Assistant
+  `market://launch` path was not exercised against a real TV or that service.
+- `build.ps1` and `launcher/build-and-install.ps1` were not run (no PowerShell on this
+  machine); the `.ps1` root script mirrors `build.sh` line for line and is recorded as
+  inspected-not-run.
+- Only JDK 17 was tested (the documented JDK); other JDKs were not tried.
+- The exec-bit mode stored in git cannot be checked from this copy (no `.git` here);
+  builds were proven with the bit both present and absent via the `sh ./gradlew` path.
+- Visual/UI behaviour was not exercised in this pass either.

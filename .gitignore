@@ -7,3 +7,6 @@ local.properties
 .DS_Store
 *.jks
 *.keystore
+# built packages and signing passwords: never commit either
+*.apk
+key.properties

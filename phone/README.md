@@ -78,5 +78,5 @@ wallpaper, tiles, hidden apps, modules and the rest.
 - A locked tile still asks for its arrow pattern on the TV. The phone sends arrows, so it can draw the pattern
   like any remote, and nothing here stores it.
 - Cleaning switches apps off; it never uninstalls one, and it never touches a protected package.
-- Debugging has to be on, which is also an open door: `addons/remote-access` exists to switch it back off once
+- Debugging has to be on, which is also an open door: turn Network debugging off in Developer options once
   the TV is set up.

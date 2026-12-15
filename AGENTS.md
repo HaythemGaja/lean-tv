@@ -32,7 +32,7 @@ Expected on a clean tree:
 |---|---|---|
 | lint | 0 errors | 0 errors |
 | unit tests | 329 pass | 18 pass |
-| APK size | 617,850 B | 24,632 B |
+| APK size | 618,262 B | 31,684 B |
 | label | `Lean TV` (`versionName` 4.0) | `Lean TV Remote` (`versionName` 1.0) |
 
 A few bytes of size difference between machines is the debug signature block, not a different app.

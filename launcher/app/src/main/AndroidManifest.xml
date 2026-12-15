@@ -176,7 +176,9 @@
         </service>
 
         <!-- market://launch?id=<package>: package-name app launches from the Android TV Remote service
-             (Home Assistant android_tv_remote), normally served by the stock launcher. -->
+             (Home Assistant android_tv_remote), normally served by the stock launcher. Deliberately no
+             BROWSABLE category: that would let a web page's market:// link launch apps on the TV, while
+             the remote service reaches this over the debug bridge, which needs only VIEW + DEFAULT. -->
         <activity
             android:name=".AppLaunchActivity"
             android:exported="true"
@@ -186,7 +188,6 @@
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
-                <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="market" android:host="launch" />
             </intent-filter>
         </activity>

@@ -24,15 +24,15 @@ Expected result of a fresh build:
 
 | APK | Comes from | Size | Label |
 |---|---|---|---|
-| `lean-tv-launcher.apk` | `launcher/` | 617,850 B | Lean TV |
-| `lean-tv-remote.apk` | `phone/` | 24,632 B | Lean TV Remote |
+| `app-release.apk` | `launcher/` | 618,262 B | Lean TV |
+| `app-release.apk` | `phone/` | 31,684 B | Lean TV Remote |
 
 ## Install
 
 ```bash
 adb connect <tv ip>:5555
-adb install -r lean-tv-launcher.apk     # TV
-adb install -r lean-tv-remote.apk       # phone
+adb install -r launcher/app/build/outputs/apk/release/app-release.apk   # TV
+adb install -r phone/app/build/outputs/apk/release/app-release.apk      # phone
 ```
 
 After the TV install, press Home and choose **Lean TV**.
