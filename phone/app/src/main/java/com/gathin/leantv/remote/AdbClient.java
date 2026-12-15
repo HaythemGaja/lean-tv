@@ -65,7 +65,12 @@ final class AdbClient implements Closeable {
         boolean sentKey = false;
         long deadline = System.currentTimeMillis() + 120000;   // the TV waits on its Allow prompt
         while (System.currentTimeMillis() < deadline) {
-            AdbMessage message = AdbMessage.read(in);
+            AdbMessage message;
+            try {
+                message = AdbMessage.read(in);
+            } catch (java.net.SocketTimeoutException waiting) {
+                continue;   // still waiting for the Allow tap; the deadline above, not the socket timeout, is the limit
+            }
             if (message == null) throw new IOException("The TV closed the connection");
             if (message.command == AdbMessage.CNXN) return;
             if (message.command != AdbMessage.AUTH || message.arg0 != AdbMessage.AUTH_TOKEN) continue;
@@ -138,11 +143,14 @@ final class AdbClient implements Closeable {
 
     /** What "input text" accepts: single-quoted, spaces as %s, nothing else a shell could read as syntax. */
     static String escape(String value) {
+        if (value == null) return "";
         StringBuilder out = new StringBuilder("'");
         for (int i = 0; i < value.length(); i++) {
             char ch = value.charAt(i);
             if (ch == ' ') out.append("%s");
-            else if (ch == '\'') out.append("\\'");
+            // Inside single quotes a backslash is literal and the next quote still ends them, so
+            // \' would leave the shell waiting for a closing quote: close, escape, reopen instead.
+            else if (ch == '\'') out.append("'\\''");
             else if (Character.isLetterOrDigit(ch) || ",.!?@#$%&()+-_/=:;*".indexOf(ch) >= 0) out.append(ch);
         }
         return out.length() <= 2 ? "" : out.append('\'').toString();

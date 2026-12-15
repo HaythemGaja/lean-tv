@@ -113,6 +113,13 @@ final class LibraryApps {
         return excludedApps.contains(pkg);
     }
 
+    /** Whether a package may appear in the catalogue at all: one hidden here (HiddenApps) leaves the
+     *  App Library too, unlike config.xml's hidden_apps above. The caller drops every other app from
+     *  the list it sorts, so no entry is left without the home state the sort reads. */
+    static boolean inCatalog(Set<String> hiddenHere, String pkg) {
+        return pkg != null && (hiddenHere == null || !hiddenHere.contains(pkg));
+    }
+
     /** OK on a library card opens the app (true) or changes its Home shortcut. app_library_selection's OK always
      *  changes it; otherwise an app on Home opens, and with library_ok_opens every app does. */
     static boolean okOpens(boolean selection, boolean openAll, boolean onHome) {

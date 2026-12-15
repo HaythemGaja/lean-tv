@@ -31,7 +31,7 @@ Expected on a clean tree:
 | | launcher | phone |
 |---|---|---|
 | lint | 0 errors | 0 errors |
-| unit tests | 328 pass | 10 pass |
+| unit tests | 329 pass | 16 pass |
 | APK size | 617,850 B | 24,632 B |
 | label | `Lean TV` (`versionName` 4.0) | `Lean TV Remote` (`versionName` 1.0) |
 

@@ -142,6 +142,16 @@ public class LibraryAppsTest {
         assertFalse(LibraryApps.excludedFromCatalog(Collections.emptySet(), "com.example.factory"));
     }
 
+    @Test public void anAppHiddenHereIsNotInTheCatalogue() {
+        Set<String> hiddenHere = new HashSet<>();
+        hiddenHere.add("com.example.hidden");
+        assertFalse(LibraryApps.inCatalog(hiddenHere, "com.example.hidden"));
+        assertTrue(LibraryApps.inCatalog(hiddenHere, "com.example.other"));
+        assertTrue(LibraryApps.inCatalog(Collections.emptySet(), "com.example.hidden"));
+        assertFalse(LibraryApps.inCatalog(hiddenHere, null));
+        assertTrue(LibraryApps.inCatalog(null, "com.example.hidden"));
+    }
+
     @Test public void aFullListAllowsRemovalAndAnExistingChoiceButNotAnotherApp() {
         Set<String> apps = new HashSet<>();
         for (int i = 0; i < LibraryApps.MAX_ADDED; i++) apps.add("com.example.app" + i);

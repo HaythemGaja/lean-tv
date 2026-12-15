@@ -272,11 +272,16 @@ final class AppLibraryDialog {
     }
 
     private void fill(List<ResolveInfo> catalogue) {
+        // Apps hidden here leave the library too (HiddenApps). Dropping them from the list, not only
+        // from the home map below: the sort compares every app in it, and an entry with no home
+        // state unboxes null and crashes the opening.
+        Set<String> hiddenHere = HiddenApps.all(activity);
+        catalogue.removeIf(app -> app.activityInfo == null
+                || !LibraryApps.inCatalog(hiddenHere, app.activityInfo.packageName));
         totalApps = catalogue.size();
         apps = catalogue;
         Map<String, Boolean> home = new HashMap<>();
         for (ResolveInfo app : apps) {
-            if (app.activityInfo != null && HiddenApps.isHidden(activity, app.activityInfo.packageName)) continue;
             String pkg = app.activityInfo.packageName;
             home.put(pkg, onHome.test(pkg));
         }

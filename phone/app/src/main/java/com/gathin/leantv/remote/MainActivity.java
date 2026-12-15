@@ -142,6 +142,10 @@ public final class MainActivity extends Activity {
     }
 
     private void connectTo(String host, int port, String name) {
+        // While a connection is opening, a tap for another TV must not overwrite the saved
+        // address: the opening finishes for the first host, and the press would then go to a
+        // TV the preferences no longer name.
+        if (connecting) return;
         AdbClient open = client;
         client = null;
         if (open != null) io.execute(open::close);
@@ -149,7 +153,6 @@ public final class MainActivity extends Activity {
         prefs().edit().putString(HOST, host).putInt(PORT, port).apply();
         if (name != null && !name.isEmpty()) Remotes.save(this, name, host, port);
         show(getString(R.string.connecting, host));
-        if (connecting) return;
         connecting = true;
         io.execute(() -> {
             try {

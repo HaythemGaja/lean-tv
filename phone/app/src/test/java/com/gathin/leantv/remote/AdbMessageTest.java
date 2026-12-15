@@ -74,8 +74,14 @@ public class AdbMessageTest {
     @Test
     public void typedTextIsQuotedAndSpacesBecomePercentS() {
         assertEquals("'hello%sworld'", AdbClient.escape("hello world"));
-        assertEquals("'it\\'s'", AdbClient.escape("it's"));
+        // A quote inside single quotes ends them in a shell, backslash included: close, escape, reopen.
+        // 'it\'s' (the old form) is a shell syntax error, so no text arrived at all.
+        assertEquals("'it'\\''s'", AdbClient.escape("it's"));
+        assertEquals("''\\'''", AdbClient.escape("'"));
         assertEquals("'a;b'", AdbClient.escape("a;b"));
+        // An apostrophe must not be able to break out of the quoting into a second command.
+        assertEquals("'a'\\'';%srm'", AdbClient.escape("a'; rm"));
         assertEquals("", AdbClient.escape("\uD83D\uDE00"));  // nothing a shell could type
+        assertEquals("", AdbClient.escape(null));
     }
 }

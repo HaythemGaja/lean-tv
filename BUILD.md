@@ -71,8 +71,8 @@ cd launcher && ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRel
 cd ../phone  && ./gradlew --no-daemon testReleaseUnitTest lintRelease assembleRelease
 ```
 
-Expected: launcher `BUILD SUCCESSFUL`, **0 lint errors**, **328 tests**, APK **617,850 B**; remote
-`BUILD SUCCESSFUL`, **0 lint errors**, **10 tests**, APK **24,632 B**. If your build is a few bytes different in
+Expected: launcher `BUILD SUCCESSFUL`, **0 lint errors**, **329 tests**, APK **617,850 B**; remote
+`BUILD SUCCESSFUL`, **0 lint errors**, **16 tests**, APK **24,632 B**. If your build is a few bytes different in
 size, that is the debug signature block, not a different app.
 
 Check what came out:
