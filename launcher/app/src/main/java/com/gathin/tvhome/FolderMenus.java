@@ -163,22 +163,25 @@ final class FolderMenus {
     /** Every app Home could show, by label: TV apps first, then the rest, one entry per package. */
     private static List<String[]> installed(Activity activity) {
         PackageManager pm = activity.getPackageManager();
+        // One Config load for the whole list: load() re-reads every resource and the theme overlay
+        // (and rewrites its copy) per call, so loading it per app froze this picker on slow TVs.
+        java.util.Map<String, String> appLabels = Config.load(activity).appLabels;
         List<String[]> apps = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         Intent tv = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
-        for (ResolveInfo ri : pm.queryIntentActivities(tv, 0)) add(activity, pm, apps, seen, ri);
+        for (ResolveInfo ri : pm.queryIntentActivities(tv, 0)) add(activity, pm, apps, seen, appLabels, ri);
         Intent phone = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        for (ResolveInfo ri : pm.queryIntentActivities(phone, 0)) add(activity, pm, apps, seen, ri);
+        for (ResolveInfo ri : pm.queryIntentActivities(phone, 0)) add(activity, pm, apps, seen, appLabels, ri);
         Collections.sort(apps, (a, b) -> a[0].compareToIgnoreCase(b[0]));
         return apps;
     }
 
-    private static void add(Activity activity, PackageManager pm, List<String[]> apps, Set<String> seen, ResolveInfo ri) {
+    private static void add(Activity activity, PackageManager pm, List<String[]> apps, Set<String> seen,
+                            java.util.Map<String, String> appLabels, ResolveInfo ri) {
         if (ri.activityInfo == null || !ri.activityInfo.exported) return;
         String pkg = ri.activityInfo.packageName;
         if (pkg.equals(activity.getPackageName()) || !seen.add(pkg)) return;
-        Config cfg = Config.load(activity);
-        String label = cfg.appLabels.containsKey(pkg) ? cfg.appLabels.get(pkg)
+        String label = appLabels.containsKey(pkg) ? appLabels.get(pkg)
                 : Cards.cleanLabel(String.valueOf(ri.loadLabel(pm)), pkg);
         apps.add(new String[]{label, pkg});
     }

@@ -537,3 +537,212 @@ per app):
 - The exec-bit mode stored in git cannot be checked from this copy (no `.git` here);
   builds were proven with the bit both present and absent via the `sh ./gradlew` path.
 - Visual/UI behaviour was not exercised in this pass either.
+
+---
+
+# CHANGES-EMBER — fourth pass (32-bit performance, D-pad accessibility)
+
+Same rules as before: no commits, no pushes, no emulator, no credentials or keystores
+added; nothing from passes 1–3 was redone. The arrow-pattern lock
+(`PinLock.java`/`PinActivity.java`, mtimes still 2026-12-14, untouched by this pass;
+`folders`/`pin_lock` in `config.xml` remain `true`) was not modified at all. All builds
+ran in scratch copies under `~/pass4-work/{base,fixed}` (a first attempt under `/tmp`
+failed on tmpfs disk quota); the tree itself holds no build output (verified: no
+`build/`, `.gradle/`, `local.properties` or `*.apk`), and a tree diff against the
+baseline copy shows exactly the three source files below plus this file.
+
+Only items with countable/measurable evidence were fixed: repeated-work counts traced
+through the call graph, and focus loss traced to the one runtime visibility toggle in
+each screen that lacked the relocation guard the same codebase already applies
+elsewhere. Everything else found is recorded with its mechanism under Found-not-fixed.
+
+## Fixes applied (3)
+
+### 1. Performance: the folder "Add apps" picker loaded the full Config once per app
+
+`FolderMenus.add()` called `Config.load(activity)` for every unique package in
+`installed()`. One `Config.load()` re-reads ~120 resources (including ~12 string/int
+array allocations and list copies), reads and parses the theme's `config.json`
+overlay — and when mounted, rewrites its copy in the files directory
+(`readOverlay` writes `json.toString()` back on every load) — lists the wallpapers
+directory, and parses the race calendar. Opening Folder → Add apps therefore ran that
+whole load once per launchable app (150–300 on a typical TV) on the main thread before
+the dialog appeared: the same freeze class `AppLibraryDialog`'s loader comment
+documents (60–140 ms on a TCL G09 for labels and icons alone), multiplied by full
+config file I/O per app. This was the only per-item `Config.load` call site in the
+tree (all others are per-activity or per-press).
+
+Fix: load the Config once in `installed()` and pass its `appLabels` map into `add()`.
+The labels produced are identical; the per-app loads (and overlay rewrites) are gone.
+
+Files: `launcher/.../tvhome/FolderMenus.java`.
+Pin: none possible in the plain-JVM harness (`installed()` needs an Activity and
+PackageManager; no Robolectric here) — verified by compile + lint, with the call-count
+evidence above. See Unverified.
+
+### 2. D-pad: the focused Inputs pill could vanish with no visible focus left
+
+`updateInputsButton()` hid `btnInputs` with a bare `setVisibility(GONE)` — both when
+`show_inputs_pill` is off and when the last input disappears
+(`TvInputCallback.onInputRemoved` → `updateInputsButton`). If the pill held focus at
+that moment (parked on the top bar while an HDMI device is unplugged), focus is lost
+with the view: no control shows as focused and D-pad presses go nowhere visible.
+`updateVpnPill()` in the same file already guards the identical case for `btnVpn`
+(relocating focus before hiding, lines 3294–3296); `btnInputs` was the one runtime
+pill toggle without the guard (all other pill visibility changes happen once at
+create, before focus exists).
+
+Fix: a `hideInputsPill()` helper mirrors the `btnVpn` pattern — remember
+`hasFocus()`, hide, then `firstTopButton().requestFocus()` if it was focused.
+
+Files: `launcher/.../tvhome/MainActivity.java`.
+Pin: none possible in the plain-JVM harness (Activity code); compile + lint only.
+
+### 3. D-pad: unhiding the last hidden app hid the focused settings row
+
+`LauncherSettingsActivity.refresh()` set `hiddenChoice` GONE whenever the hidden
+count reached zero, with no focus check. The reachable sequence: focus the
+"Hidden apps" row → OK → pick the last hidden app → `refresh()` hides the row that
+focus returns to when the picker closes, stranding the D-pad in Launcher settings
+the same way as fix 2.
+
+Fix: when the count reaches zero, relocate a focused `hiddenChoice` to
+`followThemeChoice` (the next row down, always visible) before hiding it.
+
+Files: `launcher/.../tvhome/LauncherSettingsActivity.java`.
+Pin: none possible in the plain-JVM harness (Activity code); compile + lint only.
+
+## Found, not fixed (with mechanism) — new in this pass
+
+1. **Folder pickers still query PackageManager on the main thread.**
+   `FolderMenus.installed()` (2 queries + a label load per app) and
+   `FolderActivity.installed()` (the same 2 queries, on every `reload()`) run
+   synchronously when the picker opens / the folder redraws. That is the freeze
+   class `AppLibraryDialog` was moved off-thread for, but threading these dialogs
+   means lifecycle rework (no loader/queue exists in `FolderMenus`), beyond a
+   smallest fix; fix 1 removed the per-app Config multiplier, which was the
+   dominant repeated cost. Left recorded.
+2. **`FolderActivity` re-queries on every redraw.** `reload()` → `entries()` →
+   `installed()` runs both PM queries per menu save. User-paced redraws, and
+   caching the map for the activity's life would go stale without a package
+   receiver (launch of a since-uninstalled app toasts, labels still resolve);
+   freshness was kept over the saving. Left.
+3. **Festive lamp redraws its pill ~15×/s while Home is up.**
+   `DiyaDrawable`/`JackOLanternDrawable` `wantsFrames()` schedules a 66 ms
+   self-invalidate loop while running, visible, level > 0 and motion not reduced
+   (`lamp.start()` on resume, `lamp.stop()` on pause). It is the intended flame
+   flicker on a ~42 dp pill, and `reduced_motion` stops it; slowing or stopping it
+   by default would be a design change, not a waste fix. Left.
+4. **`WallpaperPlayer` decode peaks at 2× bitmap size.** The software decode is
+   copied to a `HARDWARE` bitmap (one GPU texture instead of software bitmap +
+   upload), so peak transient memory is twice the decoded size. Decoding is
+   sampled to screen size and capped (`WallpaperSize.accepted`, ≤ 8.4 Mpx;
+   1080p RGB_565 ≈ 4 MB → ≈ 8 MB peak), and the tradeoff is documented in the code.
+   Left as the documented choice.
+5. **`TopFade` allocates a `LinearGradient` per scroll frame.** `onDrawOver`
+   rebuilds the shader whenever the fade height changes, i.e. per frame during a
+   scroll fling (`fade_rows`, theme opt-in, default false). One small shader
+   allocation per fling frame; quantizing the height would change the fade curve.
+   Left.
+6. **Per-bind `GradientDrawable` allocations.** `AppAdapter.onBindViewHolder`
+   creates a new `GradientDrawable` per bind in `uniform_tiles` mode (the backdrop
+   colours themselves are cached per entry), and `AppLibraryDialog`'s `surface()`
+   creates up to two per bind plus four `findViewById` walks per bind despite the
+   `Holder` pattern `AppAdapter`/`FolderAdapter` use. Counts are small (≤2 tiny
+   drawable allocations per recycled bind) next to icon/banner decode; caching
+   mutable drawables per entry carries shared-state risks. Recorded, left.
+7. **`pinClearChoice` can be focused when it disables.** Clearing the pattern runs
+   `refresh()`, which sets `enabled = hasPin` on a row that held focus through the
+   confirm dialog. Unlike the GONE cases (fixes 2–3, which follow the in-tree
+   `btnVpn` precedent), there is no in-tree evidence for disable-while-focused
+   behaviour, and the D-pad focus search still escapes from a disabled source.
+   Left recorded; fix only with device evidence.
+8. **Stats CPU fallback reads up to 64 files every 10 s.** When `/proc/stat` is
+   unreadable, `cpuFromIdle()` opens `/sys/.../cpuidle/state*/time` per core/state
+   per stats tick. `show_stats` is off by default and the reader is on its own
+   background thread; the cost is the opt-in feature's own. Left.
+9. **`GlassView` always uses a hardware layer.** The tile-sized texture is retained
+   even at alpha 0. Intentional (the spring then moves a cached texture; the
+   comment cites the software `clipPath` crawl on an MT5895). Default-off
+   alternatives exist (`animations` off, `reduced_motion`). Left.
+10. **Ambient glow dip-and-swap animates a full-screen view per focus move.**
+    `ambient_glow` is on by default: each grid focus change fades the 480×270 glow
+    texture (stretched full-screen) down and back over ~700 ms. The texture is the
+    already-optimised small-bitmap form and `glow_snap` (theme) removes the dip;
+    changing the shipped default is a product choice. Left recorded.
+
+## Restated as correct (read, deliberately unchanged)
+
+- **Arrow-pattern lock — untouched**, as in all three earlier passes; `folders` and
+  `pin_lock` remain `true`. No caller of `PinLock`/`PinActivity` was changed (the
+  per-app `PinLock.locked()` prefs reads in folder covers are reads only).
+- **Loops and timers (default config):** `ClockScene` ticks every 60 s with a
+  16-step glow over 8 s (`GLOW_STEPS`, already de-animated from per-frame);
+  `SkyView` renders its 480×270 texture once a minute and is GONE at intensity 0;
+  `ClockRefresh` is minute-aligned and a no-op on Android 12+; MainActivity's
+  `minuteTick` is 60 s; the 1 s `clockCheck` runs only while the clock is still
+  pre-2025-invalid at boot and stops itself once valid; `PetalShowerView` /
+  `BatFlightView` `postInvalidateOnAnimation` only while their finite shower plays;
+  wallpaper rotation decodes on a single background executor; stats run on a
+  background thread every 10 s only with `show_stats` on; `GameDay` queries its
+  provider off-thread. No always-on per-frame redraw was found outside the
+  festive lamp (found-not-fixed 3).
+- **Focus surfaces checked, no change needed:** top pills (`pillKeys` traps the
+  bar ends, Down returns to the originating dock column, `nextFocusDown` set);
+  dock/grid vertical keys with empty-slot skipping (`DockSlots.focusable`,
+  `GridNavigation`); library footer Up/ends; every popup (Inputs, top menu,
+  settings menu, tile/folder-tile menus, module-cards with capped height +
+  `ScrollView`) requests first-row focus and uses the OK-up guard
+  (`addSettingsMenuRow`); card prompt has an explicit next-focus ring;
+  `AppLibraryDialog` restores catalog focus after actions and the empty-library
+  panel takes focus; `FolderActivity.focusFirst()`; `QuickSettingsActivity`
+  first-row focus; Launcher-settings AlertDialog pickers use framework focus;
+  dimmed disabled rows read as off by design. The two runtime GONE toggles above
+  were the only focused-view-hiding sites without relocation (full
+  `setVisibility(GONE)` sweep done).
+- **Gated rebuilds:** `TileRefresh` rebuilds tiles only on package change
+  (~30 ms on a TCL C755 per its comment, REFOCUS otherwise);
+  `AppLibraryDialog` loads catalogue/labels/icons off the UI thread;
+  `Cards.discover` early-outs on one query when no app declares a card;
+  `HeroArt`/`setAmbient` use small stretched bitmaps instead of full-screen
+  gradients (existing optimisations, left as they stand).
+
+## Test and build results (exact), fourth pass
+
+Environment: Temurin JDK 17.0.21.1 (`/home/hay1/jdks/jdk17`), Android SDK at
+`~/Android/Sdk` (platform android-34, build-tools 34.0.0), `--no-daemon`. No emulator.
+Builds ran in scratch copies (`~/pass4-work/base`, `~/pass4-work/fixed`); the tree
+holds no build output.
+
+Baseline (pre-fix copy, `testReleaseUnitTest` per app):
+
+- launcher: **329 tests, 0 failures, 0 errors, 0 skipped** (46 suites)
+- phone: **18 tests, 0 failures, 0 errors, 0 skipped** (4 suites)
+
+Final (fixed tree copy, `testReleaseUnitTest lintRelease assembleRelease` per app):
+
+- launcher: **329 tests, 0 failures, 0 errors, 0 skipped** (46 suites) — BUILD SUCCESSFUL
+- phone: **18 tests, 0 failures, 0 errors, 0 skipped** (4 suites) — BUILD SUCCESSFUL
+- lint: **0 errors** both apps; counts unchanged (launcher 109 warnings, phone 31 warnings)
+- APKs on this machine: launcher `app-release.apk` **618,350 B** (+88 B over the
+  published 618,262 B — the three fixes' code; the published size lines were left as
+  pass 3 restated them, within the documented few-bytes tolerance), phone
+  `app-release.apk` **31,684 B** (unchanged; phone untouched); badging
+  `com.gathin.tvhome` 4.0 (13) / `com.gathin.leantv.remote` 1.0 (1), as documented
+- Test counts unchanged, so `AGENTS.md`/`BUILD.md` counts were not touched.
+  No test was added: all three fixes sit behind Activity/PackageManager code the
+  plain-JVM harness cannot construct (no Robolectric in this tree), the same
+  limitation passes 1–2 recorded for their Activity fixes.
+
+## Unverified (plainly), fourth pass
+
+- No app was run on a device or emulator (instructed not to start one), and no
+  32-bit TV was available: fix 1's saving is proven by call counts through
+  `Config.load()`'s body (including the per-load overlay rewrite), not by timing
+  on TV hardware; fixes 2–3 rest on the code trace plus the in-tree `updateVpnPill`
+  precedent for focus-on-GONE behaviour, verified by compile + lint only.
+- Whether Android on a given TV firmware relocates focus itself when a focused
+  view goes GONE could not be exercised here; the fixes make the outcome correct
+  under either framework behaviour (an explicit `requestFocus()` on a visible
+  neighbour).
+- Visual/UI behaviour was not exercised in this pass either.

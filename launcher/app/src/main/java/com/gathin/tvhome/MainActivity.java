@@ -3331,7 +3331,7 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
     /** Hides the Inputs pill when it would have nothing to list: streaming boxes have no HDMI-in, AV or tuner. */
     private void updateInputsButton() {
         if (!showInputsPill) {
-            btnInputs.setVisibility(View.GONE);
+            hideInputsPill();
             return;
         }
         boolean any = liveTvIntent() != null || !sourcePanelService.isEmpty()
@@ -3346,7 +3346,16 @@ public class MainActivity extends Activity implements AppAdapter.TileListener {
                 }
             }
         }
-        btnInputs.setVisibility(any ? View.VISIBLE : View.GONE);
+        if (any) btnInputs.setVisibility(View.VISIBLE);
+        else hideInputsPill();
+    }
+
+    /** Hides the Inputs pill. Focus parked on it moves to the next pill, as updateVpnPill does for btnVpn:
+     *  a focused view that goes GONE loses focus and leaves the D-pad with nowhere visible to go. */
+    private void hideInputsPill() {
+        boolean focused = btnInputs.hasFocus();
+        btnInputs.setVisibility(View.GONE);
+        if (focused) firstTopButton().requestFocus();
     }
 
     /** boot_to_live_tv, or the Open on start app: the first time Home comes up after the TV starts, open that app

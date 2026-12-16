@@ -353,7 +353,15 @@ public final class LauncherSettingsActivity extends Activity {
         pinClearChoice.setEnabled(hasPin);
         pinClearChoice.setAlpha(hasPin ? 1f : 0.5f);
         int hidden = HiddenApps.count(this);
-        hiddenChoice.setVisibility(hidden == 0 ? View.GONE : View.VISIBLE);
+        if (hidden == 0) {
+            // Unhiding the last app lands here with focus on this row: move it on before hiding,
+            // as a focused view that goes GONE would otherwise strand the D-pad with no focus.
+            boolean focused = hiddenChoice.hasFocus();
+            hiddenChoice.setVisibility(View.GONE);
+            if (focused) followThemeChoice.requestFocus();
+        } else {
+            hiddenChoice.setVisibility(View.VISIBLE);
+        }
         hiddenChoice.setText(getString(R.string.hidden_apps_count, hidden));
         followThemeChoice.setSelected(!hasOnTvChoices());
     }
